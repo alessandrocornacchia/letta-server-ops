@@ -101,6 +101,7 @@ The thresholds live at the top of `letta-maintain.sh`: stuck timeout (10 min), q
 
 ### Every 15 minutes: `letta-maintain check`
 - **Patches still in place?** If Letta was upgraded by hand, the local patches are re-applied and a restart is scheduled.
+- **Unusable working directories?** Saved per-conversation directories the service user can't enter (e.g. `/root`, left over from a cloud sandbox) are dropped from `~/.letta/remote-settings.json` through Letta's own cwd-repair journal. Otherwise Letta reloads them on restart and the webapp reuses them for new conversations, so every tool call fails with a permission error. Also done right before each restart.
 - **Stuck connection?** If the last listener event is `Reconnecting` with no `Connected` for more than 10 minutes, it restarts right away. Rate-limited to 1/hour and 3/day, so a bad detection can never cause a restart loop.
 - **Restart due and Letta idle?** It restarts only when Letta has no running agent turn (no `status: processing` for 10 min) **and** no job the agent launched is still running, so long experiments simply delay the upgrade until they finish.
 - **Stuck restarts don't wait.** If jobs are still running when the connection is stuck, they're first moved into their own `letta-orphans-<timestamp>.scope`, so your experiments keep running.

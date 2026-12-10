@@ -200,9 +200,41 @@ rescue_orphans() {
   RESCUED=" ($n background process(es) kept alive in \`$scope\`)"
 }
 
+# Drop saved per-conversation working directories this user can't enter (e.g. /root,
+# picked up from a cloud sandbox). Letta reloads them on restart and reports them to the
+# webapp, which then reuses them for new conversations, so every tool call fails with EACCES.
+# Uses Letta's own cwd-repair journal (remote-settings.json.cwd-repair.<id>.json), which the
+# running server merges safely on its next settings read/write.
+repair_cwd_map() {
+  local out
+  out=$(python3 -I - "$HOME/.letta/remote-settings.json" <<'EOF'
+import json, os, sys, uuid
+path = sys.argv[1]
+try:
+    cwd_map = json.load(open(path)).get("cwdMap") or {}
+except (OSError, ValueError):
+    sys.exit(0)
+bad = {k: v for k, v in cwd_map.items()
+       if isinstance(v, str) and not (os.path.isdir(v) and os.access(v, os.X_OK))}
+if not bad:
+    sys.exit(0)
+d = os.path.dirname(path); jid = str(uuid.uuid4())
+jp = os.path.join(d, f"{os.path.basename(path)}.cwd-repair.{jid}.json")
+if any(n.startswith(os.path.basename(path) + ".cwd-repair.") for n in os.listdir(d)):
+    sys.exit(0)  # a repair is already queued; let Letta apply it first
+with open(jp + ".w", "w") as f:
+    json.dump({"id": jid, "cwdDeletes": bad}, f, indent=2)
+os.rename(jp + ".w", jp)
+print(", ".join(sorted(set(bad.values()))), f"({len(bad)} conversation(s))")
+EOF
+)
+  [ -n "$out" ] && log "cwd map: dropped unusable working directories $out"
+}
+
 restart() {  # restart <emoji> <reason>
   RESCUED=""
   rescue_orphans || return 1
+  repair_cwd_map
   log "restarting $UNIT: $2"
   local hooks; hooks=$(stopped_hooks)
   if [ -n "$hooks" ]; then
@@ -248,6 +280,7 @@ case "${1:-}" in
     ;;
   check)
     apply_patches
+    repair_cwd_map
     if is_stuck; then
       stuck_restart_allowed && { date +%s >> "$RESTARTS"; restart ":rotating_light:" "listener was stuck reconnecting for >$((STUCK_SECS / 60)) min"; }
     else
